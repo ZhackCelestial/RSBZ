@@ -1,0 +1,454 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- // НАСТРОЙКИ //
+local selectedSpeed = 16
+local guiInstance = nil
+local infiniteJumpEnabled = false
+local noclipEnabled = false
+local clipConnection
+local currentTransparency = 0
+
+-- Темы
+local Themes = {
+    ["Dark Red"] = { Main = Color3.fromRGB(35, 15, 15), Accent = Color3.fromRGB(200, 40, 40), Button = Color3.fromRGB(50, 25, 25), Text = Color3.fromRGB(255, 230, 230) },
+    ["Ice Blue"] = { Main = Color3.fromRGB(20, 25, 35), Accent = Color3.fromRGB(0, 180, 255), Button = Color3.fromRGB(30, 40, 50), Text = Color3.fromRGB(230, 245, 255) },
+    ["Green"]    = { Main = Color3.fromRGB(15, 30, 15), Accent = Color3.fromRGB(40, 200, 80), Button = Color3.fromRGB(25, 50, 25), Text = Color3.fromRGB(230, 255, 230) },
+    ["Orange"]   = { Main = Color3.fromRGB(35, 25, 15), Accent = Color3.fromRGB(255, 140, 0), Button = Color3.fromRGB(50, 35, 20), Text = Color3.fromRGB(255, 240, 220) }
+}
+local CurrentTheme = Themes["Dark Red"]
+
+-- // УТИЛИТЫ //
+
+local function getGuiParent()
+    local success, coreGui = pcall(function() return game:GetService("CoreGui") end)
+    if success and coreGui then return coreGui end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function create(className, properties, children)
+    local obj = Instance.new(className)
+    for prop, val in pairs(properties or {}) do obj[prop] = val end
+    for _, child in pairs(children or {}) do child.Parent = obj end
+    return obj
+end
+
+-- Универсальная функция для перетаскивания (ПК + Телефон)
+local function makeDraggable(guiObject)
+    local dragging = false
+    local dragInput, dragStart, startPos
+
+    local function update(input)
+        local delta = input.Position - dragStart
+        -- Используем Tween для плавности, но быстрой (0.05 сек)
+        TweenService:Create(guiObject, TweenInfo.new(0.05), {
+            Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        }):Play()
+    end
+
+    guiObject.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = guiObject.Position
+            
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    guiObject.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UIS.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            update(input)
+        end
+    end)
+end
+
+-- // ЛОГИКА ПЕРСОНАЖА //
+
+local function updateSpeed()
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+        LocalPlayer.Character.Humanoid.WalkSpeed = selectedSpeed
+    end
+-- Фикс сброса спидов от Лины (надёжный) 😉
+LocalPlayer.CharacterAdded:Connect(function(character)
+    local humanoid = character:WaitForChild("Humanoid")
+
+    -- применяем сразу
+    humanoid.WalkSpeed = selectedSpeed
+
+    -- и если игра попытается изменить скорость - возвращаем свою
+    humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+        if humanoid.WalkSpeed ~= selectedSpeed then
+            humanoid.WalkSpeed = selectedSpeed
+        end
+    end)
+end)
+end
+
+UIS.JumpRequest:Connect(function()
+    if infiniteJumpEnabled then
+        local char = LocalPlayer.Character
+        if char and char:FindFirstChild("Humanoid") then
+            char.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end
+end)
+
+-- // ИНТЕРФЕЙС //
+local RunService = game:GetService("RunService")
+
+local function setNoClip(state)
+    noclipEnabled = state
+
+    if noclipConnection then
+        noclipConnection:Disconnect()
+        noclipConnection = nil
+    end
+
+    if state then
+        noclipConnection = RunService.Stepped:Connect(function()
+            local char = LocalPlayer.Character
+            if not char then return end
+
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false
+                end
+            end
+        end)
+    else
+        local char = LocalPlayer.Character
+        if not char then return end
+
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = true
+            end
+        end
+    end
+end
+
+local function buildInterface()
+    if guiInstance then guiInstance:Destroy() end
+
+    guiInstance = create("ScreenGui", {
+        Name = "By Zhack & Lina",
+        Parent = getGuiParent(),
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    })
+
+    -- Таблицы для обновления темы
+    local uiElements = { frames = {}, buttons = {}, texts = {}, strokes = {}, accents = {} }
+
+    local function applyTheme(themeName)
+        CurrentTheme = Themes[themeName]
+        for _, obj in pairs(uiElements.frames) do 
+            TweenService:Create(obj, TweenInfo.new(0.3), {BackgroundColor3 = CurrentTheme.Main}):Play() 
+            if obj.Name == "MainFrame" then obj.BackgroundTransparency = currentTransparency end
+        end
+        for _, obj in pairs(uiElements.buttons) do TweenService:Create(obj, TweenInfo.new(0.3), {BackgroundColor3 = CurrentTheme.Button}):Play() end
+        for _, obj in pairs(uiElements.texts) do obj.TextColor3 = CurrentTheme.Text end
+        for _, obj in pairs(uiElements.strokes) do obj.Color = CurrentTheme.Accent end
+        for _, obj in pairs(uiElements.accents) do TweenService:Create(obj, TweenInfo.new(0.3), {BackgroundColor3 = CurrentTheme.Accent}):Play() end
+    end
+
+    -- 1. КНОПКА ОТКРЫТИЯ (K) - теперь Draggable работает
+    local toggleBtn = create("TextButton", {
+        Name = "ToggleBtn",
+        Size = UDim2.fromOffset(45, 45), -- Чуть больше для удобства на телефоне
+        Position = UDim2.new(0, 20, 0.5, -20),
+        BackgroundColor3 = CurrentTheme.Main,
+        Text = "K",
+        Font = Enum.Font.GothamBlack,
+        TextSize = 22,
+        TextColor3 = CurrentTheme.Text,
+        AutoButtonColor = false,
+        Parent = guiInstance
+    }, { create("UICorner", {CornerRadius = UDim.new(0, 12)}) })
+    
+    local toggleStroke = create("UIStroke", {Color = CurrentTheme.Accent, Thickness = 2, Parent = toggleBtn})
+    
+    table.insert(uiElements.frames, toggleBtn)
+    table.insert(uiElements.texts, toggleBtn)
+    table.insert(uiElements.strokes, toggleStroke)
+
+    -- Применяем фикс перетаскивания
+    makeDraggable(toggleBtn)
+
+    -- 2. ГЛАВНОЕ ОКНО
+    local mainFrame = create("Frame", {
+        Name = "MainFrame",
+        Size = UDim2.fromOffset(280, 360),
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = CurrentTheme.Main,
+        BackgroundTransparency = currentTransparency,
+        Visible = false,
+        ClipsDescendants = true,
+        Parent = guiInstance
+    }, { create("UICorner", {CornerRadius = UDim.new(0, 12)}) })
+    
+    local mainStroke = create("UIStroke", {Color = CurrentTheme.Accent, Thickness = 1.5, Parent = mainFrame})
+    table.insert(uiElements.frames, mainFrame)
+    table.insert(uiElements.strokes, mainStroke)
+
+    -- Заголовок и закрытие
+    local title = create("TextLabel", {
+        Text = "By Zhack&Lina",
+        Size = UDim2.new(1, -40, 0, 40),
+        Position = UDim2.new(0, 15, 0, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBlack,
+        TextSize = 20,
+        TextColor3 = CurrentTheme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = mainFrame
+    })
+    table.insert(uiElements.texts, title)
+
+    local closeBtn = create("TextButton", {
+        Text = "×",
+        Size = UDim2.fromOffset(40, 40), -- Побольше область нажатия
+        Position = UDim2.new(1, -40, 0, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        TextSize = 28,
+        TextColor3 = Color3.new(0.8,0.8,0.8),
+        Parent = mainFrame
+    })
+
+    -- Логика открытия/закрытия
+    toggleBtn.MouseButton1Click:Connect(function() 
+        toggleBtn.Visible = false
+        mainFrame.Visible = true 
+    end)
+    
+    closeBtn.MouseButton1Click:Connect(function() 
+        mainFrame.Visible = false
+        toggleBtn.Visible = true 
+    end)
+
+    -- Контент
+    local content = create("ScrollingFrame", {
+        Size = UDim2.new(1, -20, 1, -50),
+        Position = UDim2.new(0, 10, 0, 45),
+        BackgroundTransparency = 1,
+        ScrollBarThickness = 2,
+        Parent = mainFrame
+    }, { create("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}) })
+
+    -- ФУНКЦИЯ СЛАЙДЕРА (ИСПРАВЛЕНА ДЛЯ ТЕЛЕФОНА)
+    local function createSlider(name, min, max, default, callback, valueSuffix)
+        local container = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 50),
+            BackgroundColor3 = CurrentTheme.Button,
+            Parent = content
+        }, { create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
+        table.insert(uiElements.buttons, container)
+
+        local label = create("TextLabel", {
+            Text = name .. ": " .. default,
+            Size = UDim2.new(1, -10, 0, 20),
+            Position = UDim2.new(0, 10, 0, 2),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 12,
+            TextColor3 = CurrentTheme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = container
+        })
+        table.insert(uiElements.texts, label)
+
+        local bar = create("Frame", {
+            Size = UDim2.new(0.9, 0, 0, 20), -- Увеличил высоту зоны клика для телефона (невидимой зоны)
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0.05, 0, 0.5, 5),
+            Parent = container
+        })
+
+        local visualBar = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 4),
+            Position = UDim2.new(0, 0, 0.5, -2),
+            BackgroundColor3 = Color3.fromRGB(40,40,40),
+            Parent = bar
+        }, { create("UICorner", {CornerRadius = UDim.new(1,0)}) })
+
+        local fill = create("Frame", {
+            Size = UDim2.new(0,0,1,0),
+            BackgroundColor3 = CurrentTheme.Accent,
+            Parent = visualBar
+        }, { create("UICorner", {CornerRadius = UDim.new(1,0)}) })
+        table.insert(uiElements.accents, fill)
+
+        local knob = create("Frame", {
+            Size = UDim2.fromOffset(16,16), -- Кнопку чуть больше
+            BackgroundColor3 = Color3.new(1,1,1),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Parent = visualBar
+        }, { create("UICorner", {CornerRadius = UDim.new(1,0)}) })
+
+        -- Исправленная логика ввода
+        local dragging = false
+        local function update(input)
+            local percent = math.clamp((input.Position.X - visualBar.AbsolutePosition.X) / visualBar.AbsoluteSize.X, 0, 1)
+            knob.Position = UDim2.new(percent, 0, 0.5, 0)
+            fill.Size = UDim2.new(percent, 0, 1, 0)
+            
+            local value = min + (max - min) * percent
+            if max > 10 then value = math.floor(value) else value = math.floor(value*100)/100 end
+            
+            label.Text = name .. ": " .. value .. (valueSuffix or "")
+            callback(value)
+        end
+
+        -- Обработка MouseButton1 И Touch
+        bar.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                update(i)
+            end
+        end)
+
+        UIS.InputChanged:Connect(function(i)
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                update(i)
+            end
+        end)
+
+        UIS.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end)
+        
+        -- Default setup
+        local defPercent = (default - min) / (max - min)
+        knob.Position = UDim2.new(defPercent, 0, 0.5, 0)
+        fill.Size = UDim2.new(defPercent, 0, 1, 0)
+    end
+
+    -- Создаем элементы
+    createSlider("WalkSpeed", 16, 300, 16, function(val)
+        selectedSpeed = val
+        updateSpeed()
+    end)
+
+    createSlider("Menu Transparency", 0, 0.8, 0, function(val)
+        currentTransparency = val
+        mainFrame.BackgroundTransparency = val
+    end)
+
+    -- Кнопки
+    local noclipBtn = create("TextButton", {
+        Text = "NoClip: OFF",
+        Size = UDim2.new(1, 0, 0, 40),
+        BackgroundColor3 = CurrentTheme.Button,
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 14,
+        TextColor3 = CurrentTheme.Text,
+        Parent = content
+    }, { create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
+    
+    table.insert(uiElements.buttons, noclipBtn)
+    table.insert(uiElements.texts, noclipBtn)
+    
+    noclipBtn.MouseButton1Click:Connect(function()
+        noclipEnabled = not noclipEnabled
+        noclipBtn.Text = "NoClip: " .. (noclipEnabled and "ON" or "OFF")
+    
+        local targetColor = noclipEnabled and CurrentTheme.Accent or CurrentTheme.Button
+        TweenService:Create(noclipBtn, TweenInfo.new(0.2), {
+            BackgroundColor3 = targetColor
+        }):Play()
+    
+        setNoClip(noclipEnabled)
+    end)
+    local autoFillBtn = create("TextButton", {
+        Text = "Auto Fill (Teleport)",
+        Size = UDim2.new(1, 0, 0, 40),
+        BackgroundColor3 = CurrentTheme.Button,
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 14,
+        TextColor3 = CurrentTheme.Text,
+        Parent = content
+    }, { create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
+    table.insert(uiElements.buttons, autoFillBtn)
+    table.insert(uiElements.texts, autoFillBtn)
+
+    autoFillBtn.MouseButton1Click:Connect(function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+
+        autoFillBtn.Text = "Teleporting..."
+        local startPos = hrp.Position
+        local positions = {
+            Vector3.new(351, 7, -35), Vector3.new(152, 7, 310),
+            Vector3.new(-247, 7, 312), Vector3.new(-446, 7, -35),
+            Vector3.new(-247, 7, -382), Vector3.new(153, 7, -383)
+        }
+        for _, pos in ipairs(positions) do
+            if not char.Parent then break end
+            hrp.CFrame = CFrame.new(pos)
+            task.wait(0.2)
+        end
+        if char.Parent then hrp.CFrame = CFrame.new(startPos) end
+        autoFillBtn.Text = "Auto Fill (Teleport)"
+    end)
+
+    local infJumpBtn = create("TextButton", {
+        Text = "Infinity Jump: OFF",
+        Size = UDim2.new(1, 0, 0, 40),
+        BackgroundColor3 = CurrentTheme.Button,
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 14,
+        TextColor3 = CurrentTheme.Text,
+        Parent = content
+    }, { create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
+    table.insert(uiElements.buttons, infJumpBtn)
+    table.insert(uiElements.texts, infJumpBtn)
+
+    infJumpBtn.MouseButton1Click:Connect(function()
+        infiniteJumpEnabled = not infiniteJumpEnabled
+        infJumpBtn.Text = "Infinity Jump: " .. (infiniteJumpEnabled and "ON" or "OFF")
+        local targetColor = infiniteJumpEnabled and CurrentTheme.Accent or CurrentTheme.Button
+        TweenService:Create(infJumpBtn, TweenInfo.new(0.2), {BackgroundColor3 = targetColor}):Play()
+    end)
+
+    -- Темы
+    local themeContainer = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 50),
+        BackgroundTransparency = 1,
+        Parent = content
+    }, {
+        create("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 15), HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center})
+    })
+
+    for name, colors in pairs(Themes) do
+        local colorBtn = create("TextButton", {
+            Text = "",
+            Size = UDim2.fromOffset(30, 30),
+            BackgroundColor3 = colors.Accent,
+            Parent = themeContainer
+        }, { create("UICorner", {CornerRadius = UDim.new(1,0)}), create("UIStroke", {Color = Color3.new(1,1,1), Thickness = 1}) })
+        
+        colorBtn.MouseButton1Click:Connect(function() applyTheme(name) end)
+    end
+end
+
+buildInterface()
