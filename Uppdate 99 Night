@@ -108,25 +108,21 @@ UIS.JumpRequest:Connect(function()
 end)
 
 -- // ИНТЕРФЕЙС //
-local function unloadAndLoadOther()
-    -- отключаем флаги
-    infiniteJumpEnabled = false
-    noclipEnabled = false
-    setNoClip(false)
+local function loadNightsScript()
+    task.spawn(function()
+        local success, err = pcall(function()
+            loadstring(game:HttpGet(
+                "https://raw.githubusercontent.com/VapeVoidware/VW-Add/main/nightsintheforest.lua",
+                true
+            ))()
+        end)
 
-    -- удаляем GUI
-    if guiInstance then
-        guiInstance:Destroy()
-        guiInstance = nil
-    end
-
-    -- небольшая задержка для стабильности
-    task.wait(0.1)
-
-    -- грузим другой скрипт
-    loadstring(game:HttpGet(
-        "https://raw.githubusercontent.com/VapeVoidware/VW-Add/main/nightsintheforest2.lua", true))()"
+        if not success then
+            warn("Failed to load Nights script:", err)
+        end
+    end)
 end
+
 
 local RunService = game:GetService("RunService")
 
@@ -192,7 +188,7 @@ local function buildInterface()
         Size = UDim2.fromOffset(45, 45), -- Чуть больше для удобства на телефоне
         Position = UDim2.new(0, 20, 0.5, -20),
         BackgroundColor3 = CurrentTheme.Main,
-        Text = "K",
+        Text = "Z&L",
         Font = Enum.Font.GothamBlack,
         TextSize = 22,
         TextColor3 = CurrentTheme.Text,
@@ -373,8 +369,8 @@ local function buildInterface()
     end)
 
     -- Кнопки
-    local loadOtherBtn = create("TextButton", {
-    Text = "Load 99 Night",
+   local nightsBtn = create("TextButton", {
+    Text = "Load 99 Nights",
     Size = UDim2.new(1, 0, 0, 40),
     BackgroundColor3 = CurrentTheme.Button,
     Font = Enum.Font.GothamSemibold,
@@ -383,13 +379,17 @@ local function buildInterface()
     Parent = content
 }, { create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
 
-table.insert(uiElements.buttons, loadOtherBtn)
-table.insert(uiElements.texts, loadOtherBtn)
+table.insert(uiElements.buttons, nightsBtn)
+table.insert(uiElements.texts, nightsBtn)
 
-loadOtherBtn.MouseButton1Click:Connect(function()
-    loadOtherBtn.Text = "Loading..."
-    unloadAndLoadOther()
+nightsBtn.MouseButton1Click:Connect(function()
+    nightsBtn.Text = "Loading..."
+    loadNightsScript()
+    task.delay(1, function()
+        nightsBtn.Text = "Load 99 Nights"
+    end)
 end)
+
 
     local noclipBtn = create("TextButton", {
         Text = "NoClip: OFF",
