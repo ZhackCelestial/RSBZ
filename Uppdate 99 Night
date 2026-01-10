@@ -188,7 +188,7 @@ local function buildInterface()
         Size = UDim2.fromOffset(45, 45), -- Чуть больше для удобства на телефоне
         Position = UDim2.new(0, 20, 0.5, -20),
         BackgroundColor3 = CurrentTheme.Main,
-        Text = "Z&L",
+        Text = "ZL",
         Font = Enum.Font.GothamBlack,
         TextSize = 22,
         TextColor3 = CurrentTheme.Text,
